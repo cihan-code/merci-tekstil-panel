@@ -195,7 +195,23 @@ test('login stores the session with its API address; failures store nothing', as
   } finally { globalThis.fetch = realFetch; }
 });
 
-test('concurrent login requests share one dialog', () => {
+test('requireLogin opens a session without asking for a password when the server allows it', async () => {
+  const realFetch = globalThis.fetch;
+  freshStorage();
+  const calls = [];
+  globalThis.fetch = async (url, init) => { calls.push([url, init.method, init.headers.Authorization]);
+    return { ok: true, status: 200, json: async () => ({ token: TOKEN_A, expiresAt: new Date(Date.now() + 3600e3).toISOString(), user: { id: 1, name: 'Panel' } }) }; };
+  try {
+    const s = await session.requireLogin(API);
+    assert.equal(s.token, TOKEN_A);
+    assert.deepEqual(calls, [[API + '/api/siparis/otomatik-giris', 'POST', undefined]]);
+    assert.equal(session.read(API).token, TOKEN_A);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test('concurrent login requests share one dialog', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
   const made = [];
   const node = () => { const n = { style: {}, children: [], setAttribute() {}, addEventListener() {}, focus() {},
     appendChild(c) { this.children.push(c); c.parentNode = this; return c; } }; made.push(n); return n; };
@@ -204,15 +220,17 @@ test('concurrent login requests share one dialog', () => {
   try {
     const first = session.requireLogin(API), second = session.requireLogin(API, { message: 'Oturum sona erdi.' });
     assert.equal(first, second);
+    await new Promise(r => setTimeout(r, 0));
     assert.equal(globalThis.document.body.children.length, 1);
     assert.equal(globalThis.document.body.children[0].id, 'merciSessionLogin');
-  } finally { globalThis.document = realDocument; }
+  } finally { globalThis.document = realDocument; globalThis.fetch = realFetch; }
 });
 
 test('stok.html: opening without a session asks for login, sends nothing, and returns to the page after login', () => {
   const r = driveStok('oturumsuz');
   assert.equal(r.crash, undefined, r.crash);
-  assert.deepEqual(r.callsAtOpen, []);
+  // Şifresiz giriş denemesi tek istektir ve oturum anahtarı taşımaz; sunucu vermezse giriş penceresi açılır.
+  assert.deepEqual(r.callsAtOpen.map(c => [c.url, c.method, c.auth, c.apiKey]), [[API + '/api/siparis/otomatik-giris', 'POST', null, false]]);
   assert.equal(r.dialogAtOpen, true);
   assert.match(r.statusAtOpen, /Giriş gerekli/);
   assert.equal(r.dialogAfterLogin, false);

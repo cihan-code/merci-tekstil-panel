@@ -430,7 +430,7 @@
     const init={method:method || (body===undefined?'GET':'POST'),headers,credentials:'omit'};
     if(body!==undefined){if(body instanceof FormData)init.body=body;else{headers['Content-Type']='application/json';init.body=JSON.stringify(body);}}
     let res;try{res=await fetch(endpoint+'/api/siparis/'+path,init);}catch{throw Error('Sunucuya bağlanılamadı. Bağlantınızı kontrol edip tekrar deneyin.');}
-    if(res.status===401&&path!=='giris'){session=null;sessionStorage.removeItem(storageKey);clearUrls();renderFrame();throw Error('Oturum sona erdi. Kişisel hesabınızla tekrar giriş yapın.');}
+    if(res.status===401&&path!=='giris'&&path!=='otomatik-giris'){session=null;sessionStorage.removeItem(storageKey);clearUrls();renderFrame();throw Error('Oturum sona erdi. Kişisel hesabınızla tekrar giriş yapın.');}
     if(!res.ok){let m='İşlem tamamlanamadı ('+res.status+').';try{const d=await res.json();m=d.error || m;}catch{} if([404,501,503].includes(res.status)&&/^(stok\/(sayim|kalemler)|fatura-satirlari|siparisler\/\d+\/(maliyet|fiyat))/.test(path))m='Sunucu hazır değil. Bu bölüm etkinleşince tekrar deneyin.';const e=Error(m);e.status=res.status;throw e;}
     return blob ? res.blob() : res.json();
   }
@@ -482,7 +482,13 @@
     if(mode==='production')root.append(el('nav',{class:'p-tabs',role:'tablist','aria-label':'Üretim bölümleri'},[['orders','Siparişler'],['stock','Stok ve faturalar'],['confirmations','Teyit gerekenler']].map(([key,label])=>el('button',{id:'tab-'+key,type:'button',role:'tab','aria-controls':'production-content','aria-selected':String(state.tab===key),onclick:()=>run(async()=>{state.tab=key;state.activeOrder=null;renderFrame();await renderTab();})},label))));
     content=el('div',{id:'production-content',role:'tabpanel','aria-labelledby':mode==='production'?'tab-'+state.tab:null});root.append(content);
   }
+  // Şifresiz giriş: önce sunucudan ortak "Panel" oturumu istenir; olmazsa eski giriş formu gösterilir.
+  let autoTried=false;
   function renderLogin(){
+    if(!autoTried){autoTried=true;root.append(card(text('Panel açılıyor…')));
+      api('otomatik-giris',{}).then(async result=>{if(!result.token||!result.user)throw Error();session={...result,endpoint};sessionStorage.setItem(storageKey,JSON.stringify(session));autoTried=false;renderFrame();await loadCommon();await renderTab();})
+        .catch(()=>{renderFrame();});
+      return;}
     root.append(card(el('h2',{},'Kişisel giriş'),text('Kendi adınız ve şifrenizle giriş yapın. Oturum yalnız bu sekmede saklanır.'),form(async f=>{
       const result=await api('giris',{ad:f.elements.ad.value.trim(),sifre:f.elements.sifre.value});
       if(!result.token||!result.user?.name)throw Error('Giriş yanıtı desteklenmiyor.');

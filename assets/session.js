@@ -42,8 +42,28 @@
     return session;
   }
 
-  // Shows a blocking login dialog and resolves with the new session. Concurrent callers share one dialog.
+  // Şifresiz kişisel giriş (2026-12-02): sunucu ortak "Panel" hesabına oturum verir. Panelin ilk şifresi
+  // (merci2026) yerinde kalır; bu ikinci ad/şifre sorusu artık sorulmaz.
+  async function autoLogin(endpoint) {
+    const res = await global.fetch(endpoint + '/api/siparis/otomatik-giris', { method: 'POST', credentials: 'omit',
+      headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const body = await res.json();
+    if (!res.ok || !body || typeof body.token !== 'string' || !body.token || !body.user) throw new Error('Otomatik giriş yapılamadı.');
+    const session = Object.assign({}, body, { endpoint });
+    store().setItem(KEY, JSON.stringify(session));
+    return session;
+  }
+
+  // Önce şifresiz girişi dener; sunucu yanıt vermezse eski giriş penceresine düşer. Eşzamanlı çağrılar tek işi paylaşır.
   function requireLogin(endpoint, options) {
+    if (pending) return pending;
+    pending = autoLogin(endpoint).then(session => { pending = null; return session; },
+      () => { pending = null; return showLogin(endpoint, options); });
+    return pending;
+  }
+
+  // Shows a blocking login dialog and resolves with the new session. Concurrent callers share one dialog.
+  function showLogin(endpoint, options) {
     if (pending) return pending;
     pending = new Promise(resolve => {
       const doc = global.document;
@@ -89,7 +109,7 @@
     return pending;
   }
 
-  const api = { KEY, read, headers, clear, login, requireLogin };
+  const api = { KEY, read, headers, clear, login, autoLogin, requireLogin };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   global.MerciSession = api;
 })(typeof window === 'undefined' ? globalThis : window);
